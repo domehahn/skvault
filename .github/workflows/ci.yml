@@ -15,6 +15,8 @@ jobs:
       with:
         go-version: '1.23'
     - name: Run Tests
-      run: go test -v ./...
+      run: go test -race -count=1 ./...
     - name: Build
       run: go build -v ./cmd/skvault
+    - name: Mutation check
+      run: python3 scripts/mutation_check.py
