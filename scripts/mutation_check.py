@@ -59,7 +59,7 @@ M = [
     ("gateauth: key not checked at issued_at", "pkg/gateauth/gateauth.go", "!signer.validAt(now) || !signer.validAt(issued)", "!signer.validAt(now)", "./pkg/gateauth"),
     ("gateauth: payload key_id not bound to the signer", "pkg/gateauth/gateauth.go", "if a.KeyID != signer.KeyID {", "if false {", "./pkg/gateauth"),
     ("gateauth: runtime policy not bound to the artifact", "pkg/gateauth/gateauth.go", "case a.RuntimePolicy.ArtifactDigest != a.ArtifactDigest:", "case false:", "./pkg/gateauth"),
-    ("gateauth: CR/LF in base64 tolerated", "pkg/gateauth/gateauth.go", 'if strings.ContainsAny(s, "\\r\\n") {', "if false {", "./pkg/gateauth"),
+    ("gateauth: CR/LF in base64 tolerated", "pkg/gateauth/gateauth.go", 'if strings.ContainsAny(s, "\\r\\n") {', 'if strings.ContainsAny(s, "") {', "./pkg/gateauth"),
     ("gateauth: max_uses bound removed", "pkg/gateauth/gateauth.go", "case a.MaxUses < 1 || a.MaxUses > MaxUses:", "case false:", "./pkg/gateauth"),
     # API
     ("api: secret allow-list not enforced", "pkg/api/server.go", "case !a.AllowsSecret(req.SecretName):", "case false:", "./pkg/api"),
@@ -77,7 +77,7 @@ M = [
     # principals
     ("auth: admin may redeem", "pkg/auth/auth.go", "CanRedeem = []Role{Runner}", "CanRedeem = []Role{Runner, Admin}", "./pkg/api"),
     ("auth: any token matches the last principal", "pkg/auth/auth.go", "subtle.ConstantTimeCompare(sum[:], p.hash[:]) == 1", "subtle.ConstantTimeCompare(sum[:], p.hash[:]) >= 0", "./pkg/auth"),
-    ("auth: one token may serve two principals", "pkg/auth/auth.go", "if names[p.Name] || hashes[p.TokenSHA256] {", "if false {", "./pkg/auth"),
+    ("auth: one token may serve two principals", "pkg/auth/auth.go", "if names[p.Name] || (p.hasToken && hashes[p.TokenSHA256]) {", "if false {", "./pkg/auth"),
     ("auth: principals file mode not checked", "pkg/auth/auth.go", "if fi.Mode().Perm()&0o077 != 0 {", "if fi.Mode().Perm()&0o077 != 0 && false {", "./pkg/auth"),
     # secret store
     ("secretstore: file mode not checked", "pkg/secretstore/store.go", "fi.Mode().Perm()&0o077 != 0 {", "fi.Mode().Perm()&0o077 != 0 && false {", "./pkg/secretstore"),
@@ -85,13 +85,54 @@ M = [
     ("secretstore: key file store opened with passphrase", "pkg/secretstore/store.go", "if s.data.KDF != nil {\n\t\t\treturn nil, errors.New(\"store was created from a passphrase;", "if false {\n\t\t\treturn nil, errors.New(\"store was created from a passphrase;", "./pkg/secretstore"),
     ("secretstore: invalid names accepted", "pkg/secretstore/store.go", "if !ValidName(name) {\n\t\treturn errors.New(\"invalid secret name\")", "if false {\n\t\treturn errors.New(\"invalid secret name\")", "./pkg/secretstore"),
     # server and client
-    ("cmd: plain http on non-loopback", "cmd/skvault/main.go", "if !tlsOn && !isLoopbackAddr(*listen) {", "if false {", "./cmd/skvault"),
+    ("cmd: plain http on non-loopback", "cmd/skvault/main.go", "if !tlsOn && !isLoopbackAddr(*v.listen) {", "if false {", "./cmd/skvault"),
     ("cmd: client certificates not required", "cmd/skvault/main.go", "cfg.ClientCAs, cfg.ClientAuth = pool, tls.RequireAndVerifyClientCert", "cfg.ClientCAs, cfg.ClientAuth = pool, tls.NoClientCert", "./cmd/skvault"),
     ("cmd: master key file mode not checked", "cmd/skvault/main.go", "if fi.Mode().Perm()&0o077 != 0 {\n\t\treturn nil, fmt.Errorf(\"master key file", "if fi.Mode().Perm()&0o077 != 0 && false {\n\t\treturn nil, fmt.Errorf(\"master key file", "./cmd/skvault"),
     ("cmd: keygen overwrites", "cmd/skvault/main.go", "os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600", "os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600", "./cmd/skvault"),
     ("cmd: keygen file mode", "cmd/skvault/main.go", "os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600", "os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644", "./cmd/skvault"),
     ("client: plain http to remote host", "pkg/client/client.go", 'if u.Scheme == "http" && !isLoopback(u.Hostname()) {', "if false {", "./pkg/api"),
     ("client: redirects followed", "pkg/client/client.go", "CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },", "", "./pkg/api"),
+    # WP7: tree digest format
+    ("treedigest: upper-case hex accepted", "pkg/treedigest/treedigest.go", "(c < 'a' || c > 'f')", "(c < 'a' || c > 'f') && (c < 'A' || c > 'F')", "./pkg/treedigest"),
+    ("treedigest: length not checked", "pkg/treedigest/treedigest.go", "if !ok || len(raw) != 64 {", "if !ok {", "./pkg/treedigest"),
+    ("gateauth: package digest format not checked", "pkg/gateauth/gateauth.go", 'case a.PackageDigest != "" && !ValidDigest(a.PackageDigest):', "case false:", "./pkg/gateauth"),
+    ("api: malformed redeem digest compared", "pkg/api/server.go", "if !treedigest.Valid(req.SkillDigest) {", "if false {", "./pkg/api"),
+    # WP7: revocation feed
+    ("revocation: stale state treated as current", "pkg/revocation/revocation.go", "!w.syncedAt.IsZero() && now.Sub(w.syncedAt) <= w.cfg.MaxAge", "true", "./pkg/revocation"),
+    ("revocation: package digest not an identifier", "pkg/revocation/revocation.go", "ids = append(ids, packageDigest)", "_ = packageDigest", "./pkg/revocation"),
+    ("revocation: quarantine ignored", "pkg/revocation/revocation.go", "if st.Quarantined(id, env, tenant) {", "if false {", "./pkg/revocation"),
+    ("revocation: sweep does not revoke", "pkg/revocation/revocation.go", "if _, err := w.Sweep(); err != nil {", "if false {", "./pkg/revocation"),
+    ("revocation: refused page not audited", "pkg/revocation/revocation.go", "_, _ = w.cfg.Audit.Append(audit.Event{Action: audit.ActionFeedRefused,", "_ = (audit.Event{Action: audit.ActionFeedRefused,", "./pkg/revocation"),
+    ("revocation: state saved before verification result", "pkg/revocation/revocation.go", "next, err := w.cfg.Feed.Sync(ctx, prev)\n\tif err != nil {", "next, err := w.cfg.Feed.Sync(ctx, prev)\n\tif err != nil && false {", "./pkg/revocation"),
+    ("api: redeem without revocation check", "pkg/api/server.go", "guard = s.Revocations.Check", "guard = nil", "./pkg/api"),
+    ("api: issue without revocation check", "pkg/api/server.go", "if err := s.Revocations.CheckIdentifiers(a.ArtifactDigest, a.PackageDigest, a.KeyID, a.Environment, a.Tenant); errors.Is(err, revocation.ErrUnknown) {", "if err := error(nil); errors.Is(err, revocation.ErrUnknown) {", "./pkg/api"),
+    ("lease: guard skipped", "pkg/lease/lease.go", "if err := guard(l.Public()); err != nil {", "if err := guard(l.Public()); err != nil && false {", "./pkg/lease"),
+    # WP7: OpenBao
+    ("openbao: plain http to a remote host", "pkg/openbao/openbao.go", '(u.Scheme != "https" && !(u.Scheme == "http" && IsLoopbackHost(u.Hostname())))', '(u.Scheme != "https" && u.Scheme != "http")', "./pkg/openbao"),
+    ("openbao: redirects followed", "pkg/openbao/openbao.go", "cc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }", "", "./pkg/openbao"),
+    ("openbao: transit signature of another version accepted", "pkg/openbao/openbao.go", 'if parts[1] != "v"+strconv.Itoa(t.version) {', "if false {", "./pkg/openbao"),
+    ("secretstore: envelope name not authenticated", "pkg/secretstore/transit.go", 'return []byte("skvault/secret/envelope/v1\\x00" + name)', 'return []byte("skvault/secret/envelope/v1\\x00")', "./pkg/secretstore"),
+    ("secretstore: foreign kv entry accepted", "pkg/secretstore/kv.go", 'if d["schema"] != kvSchema || d["protection"] != k.sealer.Protection() || d["ciphertext"] == "" {', "if false {", "./pkg/secretstore"),
+    ("secretstore: kv failure reported as absent", "pkg/secretstore/kv.go", "\treturn err == nil, err\n", "\treturn err == nil, nil\n", "./pkg/secretstore"),
+    ("api: production accepts an in-memory master key", "pkg/api/server.go", 'd.Backend != "openbao-kv" || d.KeyProtection != "openbao-transit"', "false", "./pkg/api"),
+    ("cmd: production accepts a master key file", "cmd/skvault/main.go", 'if *v.mkFile != "" || *v.passEnv != "" {', "if false {", "./cmd/skvault"),
+    # WP7: principal from the client certificate
+    ("auth: token and certificate may name different principals", "pkg/auth/auth.go", "case certP != nil && hasBearer && tokP != certP:", "case false:", "./pkg/api"),
+    ("auth: certificate-bound principal by token alone", "pkg/auth/auth.go", 'case tokP != nil && tokP.CertIdentity != "":', "case false:", "./pkg/api"),
+    ("auth: production accepts bearer-only", "pkg/auth/auth.go", "case requireCert:\n\t\treturn nil, ErrCertRequired", "case false:\n\t\treturn nil, ErrCertRequired", "./pkg/api"),
+    ("auth: unverified certificate used", "pkg/auth/auth.go", "if req.TLS == nil || len(req.TLS.VerifiedChains) == 0 || len(req.TLS.VerifiedChains[0]) == 0 {", "if req.TLS == nil || len(req.TLS.PeerCertificates) == 0 {\n\t\treturn nil\n\t}\n\tif false {", "./pkg/auth"),
+    ("auth: certificate pin ignored", "pkg/auth/auth.go", "if ok && p.CertSHA256 != \"\" {", "if false {", "./pkg/auth"),
+    # WP7: anchors
+    ("anchor: truncation not detected", "pkg/audit/audit.go", "if seq > n {", "if false {", "./pkg/anchor"),
+    ("anchor: rewrite not detected", "pkg/audit/audit.go", "if got[seq] != h {", "if false {", "./pkg/anchor"),
+    ("anchor: signature not verified", "pkg/anchor/anchor.go", "if s.KeyID == KeyID(k) && ed25519.Verify(k, PAE(env.PayloadType, raw), sig) {", "if s.KeyID == KeyID(k) {", "./pkg/anchor"),
+    ("anchor: anchor chain not checked", "pkg/anchor/anchor.go", "case h.PrevAnchor != rep.LastPayloadDigest:", "case false:", "./pkg/anchor"),
+    ("anchor: anchor sequence not checked", "pkg/anchor/anchor.go", "case h.AnchorSeq != rep.Anchors+1:", "case false:", "./pkg/anchor"),
+    # WP7: rate limit and lockout
+    ("ratelimit: lockout ignored", "pkg/ratelimit/ratelimit.go", "if f := l.failures[key]; f != nil && now.Before(f.lockedUntil) {\n\t\treturn LockedOut", "if f := l.failures[key]; f != nil && now.Before(f.lockedUntil) && false {\n\t\treturn LockedOut", "./pkg/api"),
+    ("ratelimit: success lifts a lockout", "pkg/ratelimit/ratelimit.go", "if f := l.failures[key]; f != nil && !l.Now().Before(f.lockedUntil) {", "if f := l.failures[key]; f != nil {", "./pkg/ratelimit"),
+    ("api: redeem failures not counted", "pkg/api/server.go", "\t\ts.failed(key, p.Name)\n\t\t// the token itself", "\t\t// the token itself", "./pkg/api"),
+    ("api: binding failures never revoke the lease", "pkg/api/server.go", "if s.Limiter != nil && l.LeaseID != \"\" && s.Limiter.LeaseFailure(l.LeaseID) {", "if false {", "./pkg/api"),
 ]
 
 _saved = {}

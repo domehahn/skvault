@@ -145,3 +145,25 @@ func TestReadAfter(t *testing.T) {
 		t.Fatalf("%v %+v", err, ev)
 	}
 }
+
+func TestVerifyAnchored(t *testing.T) {
+	l, p := newLog(t, 4)
+	_, h2, _ := func() (uint64, string, error) {
+		ev, _ := audit.Read(p, 1, 1)
+		return ev[0].Seq, ev[0].Hash, nil
+	}()
+	n, head := l.Head()
+	if _, _, err := audit.VerifyAnchored(p, map[uint64]string{0: audit.Genesis, 2: h2, n: head}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := audit.VerifyAnchored(p, map[uint64]string{2: head}); err == nil || !strings.Contains(err.Error(), "rewritten") {
+		t.Fatalf("wrong hash at a pinned seq: %v", err)
+	}
+	if _, _, err := audit.VerifyAnchored(p, map[uint64]string{9: head}); err == nil || !strings.Contains(err.Error(), "truncated") {
+		t.Fatalf("pin beyond the end: %v", err)
+	}
+	rewrite(t, p, func(s string) string { return strings.Replace(s, "lease_b", "lease_x", 1) })
+	if _, _, err := audit.VerifyAnchored(p, map[uint64]string{}); err == nil {
+		t.Fatal("broken chain accepted")
+	}
+}

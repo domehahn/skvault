@@ -22,6 +22,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/domehahn/skvault/pkg/treedigest"
 )
 
 const (
@@ -48,6 +50,8 @@ type Lease struct {
 	TokenHash       string     `json:"token_hash,omitempty"`
 	SecretName      string     `json:"secret_name"`
 	SkillDigest     string     `json:"skill_digest"`
+	PackageDigest   string     `json:"package_digest,omitempty"`
+	SignerKeyID     string     `json:"signer_key_id,omitempty"`
 	AllowedDomain   string     `json:"allowed_domain,omitempty"`
 	AuthorizationID string     `json:"authorization_id"`
 	DecisionID      string     `json:"decision_id,omitempty"`
@@ -71,6 +75,8 @@ func (l Lease) Public() Lease { l.TokenHash = ""; return l }
 type IssueRequest struct {
 	SecretName      string
 	SkillDigest     string
+	PackageDigest   string // the admitted package digest when the authorization carries one (skgate keys revocations by it)
+	SignerKeyID     string // the skgate decision key that signed the authorization
 	AllowedDomain   string
 	AuthorizationID string
 	DecisionID      string
@@ -174,6 +180,8 @@ func (m *Manager) Issue(r IssueRequest) (Lease, string, error) {
 		return Lease{}, "", fmt.Errorf("%w: secret name, authorization id and run id are required", ErrInvalid)
 	case !validDigest(r.SkillDigest):
 		return Lease{}, "", fmt.Errorf("%w: skill digest must be sha256:<64 hex>", ErrInvalid)
+	case r.PackageDigest != "" && !validDigest(r.PackageDigest):
+		return Lease{}, "", fmt.Errorf("%w: package digest must be sha256:<64 hex>", ErrInvalid)
 	case r.TTL <= 0 || r.TTL > MaxTTL:
 		return Lease{}, "", fmt.Errorf("%w: ttl must be within (0, %s]", ErrInvalid, MaxTTL)
 	case r.MaxUses < 1 || r.MaxUses > MaxUsesLimit:
@@ -197,6 +205,7 @@ func (m *Manager) Issue(r IssueRequest) (Lease, string, error) {
 	token := TokenPrefix + randHex(32)
 	l := &Lease{
 		LeaseID: "lease_" + randHex(16), TokenHash: hashToken(token), SecretName: r.SecretName, SkillDigest: r.SkillDigest,
+		PackageDigest: r.PackageDigest, SignerKeyID: r.SignerKeyID,
 		AllowedDomain: r.AllowedDomain, AuthorizationID: r.AuthorizationID, DecisionID: r.DecisionID, RunID: r.RunID,
 		Environment: r.Environment, Tenant: r.Tenant, IssuedBy: r.IssuedBy, CreatedAt: now, ExpiresAt: exp, MaxUses: r.MaxUses,
 	}
@@ -255,6 +264,13 @@ func (m *Manager) check(l *Lease, skillDigest, runID, domain string, now time.Ti
 // Redeem validates the token and all bindings and, on success, consumes one use (persisted before it returns). The check, the
 // increment and the persistence are one atomic step under the lock, so concurrent redeemers cannot exceed max uses.
 func (m *Manager) Redeem(token, skillDigest, runID, domain string) (Lease, error) {
+	return m.RedeemChecked(token, skillDigest, runID, domain, nil)
+}
+
+// RedeemChecked is Redeem with an extra gate: after every binding matched, and still under the lock, guard (if not nil) sees the lease; an
+// error from it refuses the redemption without consuming a use and is returned as is. skvault uses it for the revocation-feed check, so a
+// revocation applied by the feed cannot race a redemption that already passed its own check.
+func (m *Manager) RedeemChecked(token, skillDigest, runID, domain string, guard func(Lease) error) (Lease, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	l := m.find(token)
@@ -263,6 +279,11 @@ func (m *Manager) Redeem(token, skillDigest, runID, domain string) (Lease, error
 	}
 	if err := m.check(l, skillDigest, runID, domain, m.Now().UTC()); err != nil {
 		return l.Public(), err
+	}
+	if guard != nil {
+		if err := guard(l.Public()); err != nil {
+			return l.Public(), err
+		}
 	}
 	l.UseCount++
 	if err := m.persist(); err != nil {
@@ -346,6 +367,38 @@ func (m *Manager) RevokeBy(f Filter, reason string) ([]Lease, error) {
 	return out, nil
 }
 
+// RevokeMatching revokes every not yet revoked, unexpired lease for which match returns true (the revocation feed's sweep) and returns the
+// affected leases. It is all or nothing: if the state cannot be persisted nothing is revoked and the error is returned.
+func (m *Manager) RevokeMatching(match func(Lease) bool, reason func(Lease) string) ([]Lease, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.Now().UTC()
+	var hit []*Lease
+	for _, l := range m.st.Leases {
+		if !l.Revoked && now.Before(l.ExpiresAt) && match(l.Public()) {
+			hit = append(hit, l)
+		}
+	}
+	if len(hit) == 0 {
+		return nil, nil
+	}
+	for _, l := range hit {
+		l.Revoked, l.RevokedAt, l.RevokedReason = true, &now, reason(l.Public())
+	}
+	if err := m.persist(); err != nil {
+		for _, l := range hit {
+			l.Revoked, l.RevokedAt, l.RevokedReason = false, nil, ""
+		}
+		return nil, err
+	}
+	out := make([]Lease, 0, len(hit))
+	for _, l := range hit {
+		out = append(out, l.Public())
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].LeaseID < out[j].LeaseID })
+	return out, nil
+}
+
 // Get returns one lease (without token hash).
 func (m *Manager) Get(leaseID string) (Lease, bool) {
 	m.mu.Lock()
@@ -402,14 +455,4 @@ func (m *Manager) persist() error {
 	return os.Rename(name, m.path)
 }
 
-func validDigest(v string) bool {
-	raw := ""
-	if len(v) == 71 && v[:7] == "sha256:" {
-		raw = v[7:]
-	}
-	if raw == "" {
-		return false
-	}
-	b, err := hex.DecodeString(raw)
-	return err == nil && hex.EncodeToString(b) == raw
-}
+func validDigest(v string) bool { return treedigest.Valid(v) }

@@ -1,4 +1,4 @@
-# skrun secret provider contract (M-V3)
+# skrun secret provider contract (M-V3, WP7)
 
 skrun's `internal/secret.Provider` is
 
@@ -30,4 +30,28 @@ type Provider interface {
 
 ## Test the integration must contain
 
-A secret never appears in the receipt, the stdout/stderr capture, the sandbox process environment or `/proc` of the sandbox (plan test N23); a lease reused beyond `max_uses`, for another digest, another domain, after revoke or expiry is refused by skvault.
+A secret never appears in the receipt, the stdout/stderr capture, the sandbox process environment or `/proc` of the sandbox (plan test N23); a lease reused beyond `max_uses`, for another digest, another domain, after revoke or expiry is refused by skvault. A lease whose artifact skgate revokes or quarantines during the run is refused at redeem (`revoked`), and a skvault without a current skgate revocation state refuses with a retryable 503.
+
+## Compatibility with skrun's `internal/secret/skvault.go` (WP7)
+
+skrun ships its own client, `SkvaultProvider`. It is wire-compatible with `pkg/client.Provider` and imports nothing from skvault. The WP7 changes
+keep that client working:
+
+| skrun does | skvault after WP7 |
+|---|---|
+| `POST /v1/redeem` `{"token","skill_digest","run_id","domain"}` | unchanged request and success answer (`value_b64`, `lease_id`, `secret_name`, `remaining_uses`) |
+| sends the digest it **computed** (`DigestDirectory`, skillspec tree digest v1: `sha256:<64 lowercase hex>`) | only that exact format is accepted. Any other spelling, such as upper case, is refused before lookup (403 `digest_mismatch`). skrun's digest is already lowercase |
+| sends `Authorization: Bearer <runner token>`; `skrun exec` refuses to start without a token (`--vault-token-file` or `SKRUN_SKVAULT_TOKEN`) | accepted. In production, configure the runner principal with **both** `cert_identity` and `token_sha256`, so the token is a second factor bound to the certificate. A bare `Bearer` header (empty token) is treated as "no token", should skrun ever allow certificate-only runners |
+| presents a client certificate (`--vault-ca-file`, `--vault-cert-file`, `--vault-key-file` → `SkvaultHTTPClient`) | **required in production**. The certificate must match the runner principal's `cert_identity`. A token of another principal with that certificate, or a token alone, is refused with 401 |
+| `SkvaultError.Retryable()` is true only for 503 | correct for the new 503 `revocation_state_unknown`: no use was consumed, and a retry after skgate's feed recovers succeeds. Its `Reason` names the cause |
+| aborts on 403 (no retry) | correct for 403 `revoked`, which now also follows a skgate revocation or quarantine arriving through the feed, even mid-lease |
+| treats other non-200 answers as errors | 429 `rate_limited` and 429 `locked_out` abort the run. A correct runner never reaches them (one redeem per secret per run) |
+
+What the skrun side has to configure for a production skvault: `--vault-ca-file`, `--vault-cert-file` and `--vault-key-file` for the runner
+identity, in addition to the runner token it already requires. skrun needs no code change.
+
+The orchestrator (`issuer`) needs the same: a certificate whose `cert_identity` is configured. Lease issuance answers 503 while the revocation
+state is unknown, and 403 for a revoked or quarantined artifact.
+
+Not changed by WP7: the lease token format (`skv_` + 64 hex), the lease file handover (`LoadLeases`), the `allowed_secrets` binding, and the
+one lease per `(authorization, secret)` rule.

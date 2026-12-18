@@ -15,16 +15,20 @@
 
 | Capability | State |
 | --- | --- |
-| Persistent lease store (atomic file, 0600, process lock), tokens stored only as SHA-256 | implemented; single-node file store, **not** SQLite/PostgreSQL (M-V1 follow-up) |
-| Authenticated server: bearer principals with separated roles (issuer, runner, revoker, auditor, admin), TLS, optional mandatory mTLS (`--client-ca`), non-loopback listener refused without TLS | implemented; mTLS is transport-level only (principal is still chosen by token, not by certificate) |
+| Persistent lease store (atomic file, 0600, process lock), tokens stored only as SHA-256 | implemented; single-node file store, **not** SQLite/PostgreSQL, no HA |
+| Authenticated server: separated roles (issuer, runner, revoker, auditor, admin), TLS, mandatory mTLS (`--client-ca`), non-loopback listener refused without TLS | implemented |
+| Principal from the verified mTLS client certificate (`cert_identity`, optional pin, token as second factor) | implemented; required with `--production` |
 | Lease validation across processes and restarts | implemented and tested with real separate processes |
-| Persisted hash-chained audit log (`skvault audit verify`, `GET /v1/audit/verify`), server refuses to start on a broken chain, operations fail closed when the audit write fails | implemented; tail truncation is only detectable against an externally pinned head |
-| Secret store with per-secret random salt, HKDF-SHA256 keys, AES-256-GCM with the secret name as AAD; master key from a key file or Argon2id from a passphrase | implemented; master key lives in server memory, no HSM/KMS, **no OpenBao backend yet** |
-| Leases bound to a verified skgate execution authorization (`skgate.execution-authorization/v1`, Ed25519 DSSE, pinned key set, `runtime_policy.allowed_secrets`) | implemented against skgate main (`5757e9db`) docs and code |
-| Revocation propagation from skgate | endpoint only (`POST /v1/revocations`); **nothing polls skgate** for revoked/quarantined status yet |
-| skrun client | `pkg/client` (`Provider.GetSecret`) exists; **skrun does not use it yet** (no skrun change in this repo) |
-| Signing-key custody (M-V4) | **not implemented and out of scope**; the plan recommends OpenBao Transit |
-| Rate limiting, lockout of repeated bad tokens, HA, backup/restore tooling | **not implemented** |
+| Persisted hash-chained audit log, fail-closed writes | implemented |
+| Signed audit-head anchors (`application/vnd.skvault.audit-head.v1+json`, OpenBao Transit key) to an operator-pinned sink; offline verification detects truncation and rewrite | implemented (`docs/AUDIT_ANCHOR.md`); shipping the sink off-host is the operator's job |
+| Secrets in OpenBao KV v2, per-secret data keys wrapped by OpenBao Transit (envelope encryption, no long-lived key in skvault) | implemented; tested against a stub always and against a real OpenBao (dev container) opt-in |
+| Development secret store (file, master key file or Argon2id passphrase) | implemented; refused with `--production` |
+| Leases bound to a verified skgate execution authorization (Ed25519 DSSE, pinned key set, `runtime_policy.allowed_secrets`, tree digest `sha256:<64 lowercase hex>`) | implemented |
+| Revocation propagation from skgate: signed revocation feed (`pkg/revfeed`), lease sweep, fail-closed redeem/issue on a stale state | implemented (`docs/PRODUCTION.md`); `evidence:`/`evaluation:`/`approval:` identifiers are not mapped to leases |
+| Rate limiting and lockout on redeem and authentication failures | implemented; in memory, per process |
+| skrun client | `pkg/client` and skrun's own `SkvaultProvider` are wire-compatible (`docs/SKRUN_PROVIDER.md`) |
+| skgate decision key set from the skgate trust registry | **not implemented**: `--gate-keys` is still an operator-pinned list |
+| HA, backup/restore tooling, external review, deployment | **not done** |
 
 ## Quick start (development)
 
@@ -52,6 +56,9 @@ Tokens are read from environment variables, never from flags. Secrets are read f
 
 - [docs/API.md](docs/API.md): endpoints, roles, authorization checks, audit format, key set format.
 - [docs/SKRUN_PROVIDER.md](docs/SKRUN_PROVIDER.md): the contract skrun implements against `pkg/client` (skrun is not changed by this repository).
+- [docs/PRODUCTION.md](docs/PRODUCTION.md): `--production`, certificate principals, OpenBao setup and policy, revocation feed, rate limit and lockout.
+- [docs/AUDIT_ANCHOR.md](docs/AUDIT_ANCHOR.md): the signed audit-head anchor format and its verification.
+- [CHANGELOG.md](CHANGELOG.md).
 - [SECURITY.md](SECURITY.md): threat model, what is and is not protected.
 
 ## Removed

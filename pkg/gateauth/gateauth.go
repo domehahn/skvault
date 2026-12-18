@@ -24,6 +24,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/domehahn/skvault/pkg/treedigest"
 )
 
 const (
@@ -175,6 +177,27 @@ func ParseKeySet(raw []byte) (*KeySet, error) {
 	return &ks, nil
 }
 
+// FeedKey selects the skgate decision key that signs the revocation feed: the key with keyID, or (keyID empty) the only key of the set that
+// is valid at now. It refuses a revoked key or one outside its window.
+func (ks *KeySet) FeedKey(keyID string, now time.Time) (ed25519.PublicKey, string, error) {
+	var found *Key
+	n := 0
+	for _, k := range ks.Keys {
+		if (keyID == "" && k.validAt(now)) || (keyID != "" && k.KeyID == keyID) {
+			found, n = k, n+1
+		}
+	}
+	switch {
+	case n == 0:
+		return nil, "", errors.New("key set: no such decision key for the revocation feed")
+	case n > 1:
+		return nil, "", errors.New("key set: several decision keys are valid; name the feed key with its key id")
+	case !found.validAt(now):
+		return nil, "", errors.New("key set: the revocation feed key is revoked or outside its validity window")
+	}
+	return found.pub, found.KeyID, nil
+}
+
 func (k *Key) validAt(t time.Time) bool {
 	if k.Revoked {
 		return false
@@ -265,6 +288,8 @@ func (a *Authorization) check(now, issued time.Time) error {
 		return errors.New("authorization_id, decision_id, run_id and environment are required")
 	case !ValidDigest(a.ArtifactDigest):
 		return errors.New("artifact_digest must be sha256:<64 hex>")
+	case a.PackageDigest != "" && !ValidDigest(a.PackageDigest):
+		return errors.New("package_digest must be sha256:<64 hex>")
 	case a.RuntimePolicy.ArtifactDigest != a.ArtifactDigest:
 		return errors.New("runtime_policy.artifact_digest differs from artifact_digest")
 	case a.MaxUses < 1 || a.MaxUses > MaxUses:
@@ -293,15 +318,8 @@ func decodeB64(s string) ([]byte, error) {
 	return base64.StdEncoding.Strict().DecodeString(s)
 }
 
-// ValidDigest checks sha256:<64 lowercase hex>.
-func ValidDigest(v string) bool {
-	raw, ok := strings.CutPrefix(v, "sha256:")
-	if !ok || len(raw) != 64 {
-		return false
-	}
-	b, err := hex.DecodeString(raw)
-	return err == nil && hex.EncodeToString(b) == raw
-}
+// ValidDigest checks sha256:<64 lowercase hex> (skillspec docs/tree-digest.md; see pkg/treedigest).
+func ValidDigest(v string) bool { return treedigest.Valid(v) }
 
 // rejectDuplicateKeys fails when any object in the JSON document has two members with the same name.
 func rejectDuplicateKeys(b []byte) error {
