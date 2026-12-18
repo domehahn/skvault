@@ -1,5 +1,5 @@
-github.com/domehahn/skgate v0.0.0-20261218102950-c6fcb7d3865e h1:Bcvx4A5Y2eHY8njPESN/P/skXmW9+DzHarQ275xEHjM=
-github.com/domehahn/skgate v0.0.0-20261218102950-c6fcb7d3865e/go.mod h1:5Gl9LEr7qsun9AFrNFgDlFh3uE7PiWE3AxoOA0Tt3/4=
+github.com/domehahn/skgate v0.0.0-20261218110303-7d8658851104 h1:nltIfMGCDkv7KgILw5o1pqU2ytansDcLP06WD93gcEw=
+github.com/domehahn/skgate v0.0.0-20261218110303-7d8658851104/go.mod h1:5Gl9LEr7qsun9AFrNFgDlFh3uE7PiWE3AxoOA0Tt3/4=
 golang.org/x/crypto v0.31.0 h1:ihbySMvVjLAeSH1IbfcRTkD/iNscyz8rGzjF/E5hV6U=
 golang.org/x/crypto v0.31.0/go.mod h1:kDsLvtWBEx7MV9tJOj9bnXsPbxwJQ6csT/x4KIN4Ssk=
 golang.org/x/sys v0.28.0 h1:Fksou7UEQUWlKvIdsqzJmUmCX3cZuD2+P3XyyzwMhlA=
