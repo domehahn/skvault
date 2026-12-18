@@ -31,6 +31,12 @@ const (
 	ActionRevoke = "REVOKE"
 	ActionSecret = "SECRET_PUT"
 	ActionDenied = "DENIED"
+	// ActionFeed records that the verified skgate revocation feed state advanced (details: head sequence and hash).
+	ActionFeed = "REVOCATION_FEED"
+	// ActionFeedRefused records a refused feed page (rollback, gap, fork, forged, stale, another gate); the state was kept.
+	ActionFeedRefused = "REVOCATION_FEED_REFUSED"
+	// ActionLockout records that a principal or address was locked out after repeated failures.
+	ActionLockout = "LOCKOUT"
 )
 
 type Event struct {
@@ -134,7 +140,9 @@ func Verify(path string) (uint64, string, error) {
 	return verifyReader(f)
 }
 
-func verifyReader(r io.Reader) (uint64, string, error) {
+func verifyReader(r io.Reader) (uint64, string, error) { return verifyReaderIndex(r, nil) }
+
+func verifyReaderIndex(r io.Reader, visit func(seq uint64, hash string)) (uint64, string, error) {
 	br := bufio.NewReader(r)
 	prev := Genesis
 	var n uint64
@@ -160,6 +168,9 @@ func verifyReader(r io.Reader) (uint64, string, error) {
 				return n, prev, fmt.Errorf("record %d: hash mismatch (record was modified)", e.Seq)
 			}
 			prev, n = e.Hash, e.Seq
+			if visit != nil {
+				visit(e.Seq, e.Hash)
+			}
 		}
 		if err == io.EOF {
 			return n, prev, nil
@@ -180,6 +191,35 @@ func VerifyHead(path string, seq uint64, hash string) error {
 		return fmt.Errorf("log ends at seq %d hash %s, pinned head is seq %d hash %s", n, head, seq, hash)
 	}
 	return nil
+}
+
+// VerifyAnchored verifies the chain and that, for every pinned (seq -> hash) in want, the event with that sequence has that hash (seq 0 is the
+// empty log, hash Genesis) and the log is at least that long. Unlike VerifyHead the log may have grown after the pins: this is the check
+// against signed audit-head anchors. A truncated tail (shorter than a pin) or a rewritten prefix (another hash at a pinned seq) is an error.
+func VerifyAnchored(path string, want map[uint64]string) (uint64, string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, "", err
+	}
+	defer f.Close()
+	got := map[uint64]string{0: Genesis}
+	n, head, err := verifyReaderIndex(f, func(seq uint64, hash string) {
+		if _, ok := want[seq]; ok {
+			got[seq] = hash
+		}
+	})
+	if err != nil {
+		return n, head, err
+	}
+	for seq, h := range want {
+		if seq > n {
+			return n, head, fmt.Errorf("log ends at seq %d but an anchor pins seq %d: the tail was truncated", n, seq)
+		}
+		if got[seq] != h {
+			return n, head, fmt.Errorf("event %d has hash %s but the anchor pins %s: the log was rewritten", seq, got[seq], h)
+		}
+	}
+	return n, head, nil
 }
 
 // Read returns up to limit events with seq > after.

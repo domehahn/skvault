@@ -9,6 +9,9 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    env:
+      # pkg/revfeed comes from skgate at a branch commit (pseudo-version) the public module proxy has not indexed; fetch it directly
+      GOPRIVATE: github.com/domehahn/skgate
     steps:
     - uses: actions/checkout@v4
     - uses: actions/setup-go@v5

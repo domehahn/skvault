@@ -201,3 +201,39 @@ func TestValidDigest(t *testing.T) {
 		}
 	}
 }
+
+func TestPackageDigestFormatAndFeedKey(t *testing.T) {
+	g := testkit.NewGate()
+	a := g.Auth()
+	a.PackageDigest = "sha256:" + strings.Repeat("F", 64)
+	if _, err := g.KeySet().Verify(g.SignAuth(a), time.Now()); err == nil {
+		t.Fatal("upper-case package digest accepted")
+	}
+	a.PackageDigest = testkit.Digest("e")
+	if got, err := g.KeySet().Verify(g.SignAuth(a), time.Now()); err != nil || got.PackageDigest != a.PackageDigest {
+		t.Fatalf("%v", err)
+	}
+	// the feed key: the only valid key, or the named one; never a revoked one, never a guess among several
+	pub, kid, err := g.KeySet().FeedKey("", time.Now())
+	if err != nil || !pub.Equal(g.Pub) || kid != g.KeyID() {
+		t.Fatalf("%v", err)
+	}
+	g2 := testkit.NewGate()
+	ks, _ := gateauth.ParseKeySet([]byte(`{"keys":[{"public_key_hex":"` + hex.EncodeToString(g.Pub) + `"},{"public_key_hex":"` + hex.EncodeToString(g2.Pub) + `","revoked":true}]}`))
+	if _, kid, err := ks.FeedKey("", time.Now()); err != nil || kid != g.KeyID() {
+		t.Fatalf("revoked second key must not count: %v", err)
+	}
+	if _, _, err := ks.FeedKey(g2.KeyID(), time.Now()); err == nil {
+		t.Fatal("revoked feed key accepted")
+	}
+	ks2, _ := gateauth.ParseKeySet([]byte(`{"keys":[{"public_key_hex":"` + hex.EncodeToString(g.Pub) + `"},{"public_key_hex":"` + hex.EncodeToString(g2.Pub) + `"}]}`))
+	if _, _, err := ks2.FeedKey("", time.Now()); err == nil {
+		t.Fatal("ambiguous feed key accepted")
+	}
+	if _, kid, err := ks2.FeedKey(g2.KeyID(), time.Now()); err != nil || kid != g2.KeyID() {
+		t.Fatalf("named feed key: %v", err)
+	}
+	if _, _, err := ks2.FeedKey("sha256:"+strings.Repeat("0", 64), time.Now()); err == nil {
+		t.Fatal("unknown feed key accepted")
+	}
+}

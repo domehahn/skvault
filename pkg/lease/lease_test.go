@@ -326,3 +326,68 @@ func TestRefundAndLookupAndList(t *testing.T) {
 		t.Fatal("list")
 	}
 }
+
+func TestRedeemCheckedGuardRunsAfterBindingsAndConsumesNothing(t *testing.T) {
+	m := lease.NewMemory()
+	r := req()
+	r.PackageDigest, r.SignerKeyID = dg2, "sha256:"+strings.Repeat("c", 64)
+	l, tok, err := m.Issue(r)
+	if err != nil || l.PackageDigest != dg2 || l.SignerKeyID == "" {
+		t.Fatalf("%+v %v", l, err)
+	}
+	calls := 0
+	block := errors.New("blocked")
+	guard := func(got lease.Lease) error { calls++; return block }
+	// a binding failure is reported before the guard runs
+	if _, err := m.RedeemChecked(tok, dg2, "run-1", "api.github.com", guard); !errors.Is(err, lease.ErrDigestMismatch) || calls != 0 {
+		t.Fatalf("%v calls=%d", err, calls)
+	}
+	if _, err := m.RedeemChecked(tok, dg, "run-1", "api.github.com", guard); !errors.Is(err, block) || calls != 1 {
+		t.Fatalf("%v calls=%d", err, calls)
+	}
+	if got, _ := m.Get(l.LeaseID); got.UseCount != 0 {
+		t.Fatal("a guarded refusal consumed a use")
+	}
+	if _, err := m.RedeemChecked(tok, dg, "run-1", "api.github.com", func(lease.Lease) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	// a malformed package digest is refused at issue
+	bad := req()
+	bad.AuthorizationID, bad.PackageDigest = "auth-x", "sha256:"+strings.Repeat("A", 64)
+	if _, _, err := m.Issue(bad); !errors.Is(err, lease.ErrInvalid) {
+		t.Fatalf("upper-case package digest: %v", err)
+	}
+}
+
+func TestRevokeMatching(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "leases.json")
+	m, err := lease.Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	a, _, _ := m.Issue(req())
+	r2 := req()
+	r2.AuthorizationID, r2.SkillDigest = "auth-2", dg2
+	b, _, _ := m.Issue(r2)
+	hit, err := m.RevokeMatching(func(l lease.Lease) bool { return l.SkillDigest == dg }, func(l lease.Lease) string { return "feed: " + l.LeaseID })
+	if err != nil || len(hit) != 1 || hit[0].LeaseID != a.LeaseID || hit[0].RevokedReason != "feed: "+a.LeaseID {
+		t.Fatalf("%+v %v", hit, err)
+	}
+	if got, _ := m.Get(b.LeaseID); got.Revoked {
+		t.Fatal("unmatched lease revoked")
+	}
+	// idempotent, and persisted
+	if hit, _ := m.RevokeMatching(func(lease.Lease) bool { return true }, func(lease.Lease) string { return "all" }); len(hit) != 1 || hit[0].LeaseID != b.LeaseID {
+		t.Fatalf("second sweep: %+v", hit)
+	}
+	m.Close()
+	m2, err := lease.Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m2.Close()
+	if got, _ := m2.Get(a.LeaseID); !got.Revoked {
+		t.Fatal("revocation not persisted")
+	}
+}
